@@ -1,14 +1,129 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { supabase, isSupabaseConfigured } from './lib/supabase.js';
 import { CreditCard, ShieldCheck, Zap, Globe, ArrowRight, CheckCircle, Mail, Phone, Lock } from 'lucide-react';
 
 export default function App() {
   const [formData, setFormData] = useState({ name: '', email: '', message: '' });
+  const [view, setView] = useState('home');
+  const [session, setSession] = useState(null);
+  const [authMode, setAuthMode] = useState('signup');
+  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' });
+  const [authMessage, setAuthMessage] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+
+  useEffect(() => {
+    if (!supabase) return undefined;
+    supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
+      setSession(currentSession);
+      if (currentSession) setView('dashboard');
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      if (nextSession) setView('dashboard');
+      else setView((currentView) => currentView === 'dashboard' ? 'home' : currentView);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const handleAuthSubmit = async (event) => {
+    event.preventDefault();
+    setAuthError('');
+    setAuthMessage('');
+    if (!supabase) {
+      setAuthError('إعدادات Supabase غير مكتملة. تحقق من VITE_SUPABASE_URL وVITE_SUPABASE_PUBLISHABLE_KEY في إعدادات Cloudflare.');
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      if (authMode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: authForm.email.trim(),
+          password: authForm.password,
+          options: { data: { full_name: authForm.name.trim() } },
+        });
+        if (error) throw error;
+        if (data.session) {
+          setSession(data.session);
+          setView('dashboard');
+        } else {
+          setAuthMessage('تم إنشاء الحساب. تحقق من بريدك الإلكتروني لتأكيده، ثم سجّل الدخول.');
+          setAuthMode('login');
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: authForm.email.trim(),
+          password: authForm.password,
+        });
+        if (error) throw error;
+        setSession(data.session);
+        setView('dashboard');
+      }
+    } catch (error) {
+      setAuthError(error.message || 'تعذر إتمام العملية. حاول مرة أخرى.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (supabase) await supabase.auth.signOut();
+    setSession(null);
+    setView('home');
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
     alert('تم ارسال رسالتك بنجاح! سنتواصل معك قريباً.');
     setFormData({ name: '', email: '', message: '' });
   };
+
+  if (view === 'dashboard' && session) {
+    const displayName = session.user.user_metadata?.full_name || session.user.email;
+    return (
+      <div className="min-h-screen bg-slate-950 text-white p-6" dir="rtl">
+        <div className="max-w-5xl mx-auto">
+          <header className="flex items-center justify-between border-b border-slate-800 pb-5 mb-10">
+            <div className="flex items-center gap-3"><div className="bg-indigo-600 p-2 rounded-xl"><CreditCard className="w-6 h-6" /></div><span className="text-2xl font-bold">PinPay</span></div>
+            <button onClick={handleSignOut} className="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-xl">تسجيل الخروج</button>
+          </header>
+          <section className="bg-slate-900 border border-slate-800 rounded-2xl p-8">
+            <p className="text-indigo-400 mb-2">لوحة تحكم PinPay</p>
+            <h1 className="text-3xl font-bold mb-3">مرحباً، {displayName}</h1>
+            <p className="text-slate-300">تم تسجيل دخولك بنجاح. سنضيف هنا إدارة المنتجات والطلبات والعملاء في الخطوات التالية.</p>
+            <div className="grid md:grid-cols-3 gap-4 mt-8">
+              {['المنتجات', 'الطلبات', 'العملاء'].map((item) => <div key={item} className="bg-slate-950 border border-slate-800 rounded-xl p-5"><p className="text-slate-400 text-sm">{item}</p><p className="text-xl font-bold mt-2">قريباً</p></div>)}
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  if (view === 'signup' || view === 'login') {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center px-5 py-10" dir="rtl">
+        <div className="w-full max-w-md">
+          <button onClick={() => setView('home')} className="text-slate-400 hover:text-white mb-6">← العودة إلى الصفحة الرئيسية</button>
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-7 shadow-xl">
+            <div className="flex items-center gap-3 mb-7"><div className="bg-indigo-600 p-2 rounded-xl"><CreditCard className="w-6 h-6" /></div><span className="text-2xl font-bold">PinPay</span></div>
+            <h1 className="text-2xl font-bold mb-2">{authMode === 'signup' ? 'إنشاء حساب جديد' : 'تسجيل الدخول'}</h1>
+            <p className="text-slate-400 text-sm mb-6">{authMode === 'signup' ? 'ابدأ حسابك على PinPay باستخدام بريدك الإلكتروني.' : 'أدخل بيانات حسابك للمتابعة إلى لوحة التحكم.'}</p>
+            {authMessage && <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 rounded-xl p-3 mb-4 text-sm">{authMessage}</div>}
+            {authError && <div className="bg-red-500/10 border border-red-500/30 text-red-300 rounded-xl p-3 mb-4 text-sm">{authError}</div>}
+            <form onSubmit={handleAuthSubmit} className="space-y-4">
+              {authMode === 'signup' && <div><label className="block text-sm mb-2 text-slate-300">الاسم</label><input required value={authForm.name} onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 outline-none focus:border-indigo-500" placeholder="اسمك الكامل" /></div>}
+              <div><label className="block text-sm mb-2 text-slate-300">البريد الإلكتروني</label><input type="email" required value={authForm.email} onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 outline-none focus:border-indigo-500" placeholder="name@example.com" /></div>
+              <div><label className="block text-sm mb-2 text-slate-300">كلمة المرور</label><input type="password" required minLength={6} value={authForm.password} onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 outline-none focus:border-indigo-500" placeholder="6 أحرف على الأقل" /></div>
+              <button type="submit" disabled={authLoading || !isSupabaseConfigured} className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed py-3 rounded-xl font-bold">{authLoading ? 'جارٍ التنفيذ...' : authMode === 'signup' ? 'إنشاء الحساب' : 'تسجيل الدخول'}</button>
+            </form>
+            {!isSupabaseConfigured && <p className="text-amber-300 text-xs mt-4">يلزم ضبط متغيرات Supabase في إعدادات Cloudflare ثم إعادة النشر لتفعيل التسجيل.</p>}
+            <p className="text-slate-400 text-sm text-center mt-6">{authMode === 'signup' ? 'لديك حساب بالفعل؟' : 'ليس لديك حساب؟'} <button onClick={() => { setAuthMode(authMode === 'signup' ? 'login' : 'signup'); setView(authMode === 'signup' ? 'login' : 'signup'); setAuthError(''); setAuthMessage(''); }} className="text-indigo-400 hover:text-indigo-300 font-semibold">{authMode === 'signup' ? 'سجّل الدخول' : 'أنشئ حساباً'}</button></p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-900 text-white font-sans" dir="rtl">
@@ -30,7 +145,7 @@ export default function App() {
             <a href="#contact" className="hover:text-white transition-colors">تواصل معنا</a>
           </div>
 
-          <button className="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-all shadow-lg shadow-indigo-600/30">
+          <button onClick={() => { setAuthMode('signup'); setView('signup'); }} className="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-all shadow-lg shadow-indigo-600/30">
             ابدأ الآن
           </button>
         </div>
@@ -55,7 +170,7 @@ export default function App() {
         </p>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-          <button className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-500 text-white px-8 py-4 rounded-xl text-base font-bold transition-all shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2">
+          <button onClick={() => { setAuthMode('signup'); setView('signup'); }} className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-500 text-white px-8 py-4 rounded-xl text-base font-bold transition-all shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2">
             <span>أنشئ حسابك المجاني</span>
             <ArrowRight className="w-5 h-5 rotate-180" />
           </button>
@@ -120,7 +235,7 @@ export default function App() {
                 <li className="flex items-center gap-3"><CheckCircle className="w-5 h-5 text-indigo-400" /> عمولة 2% فقط لكل عملية</li>
               </ul>
             </div>
-            <button className="w-full bg-slate-800 hover:bg-slate-700 text-white py-3 rounded-xl font-semibold transition-colors">اشترك الآن</button>
+            <button onClick={() => { setAuthMode('signup'); setView('signup'); setAuthMessage('أنشئ حسابك أولاً، ويمكنك اختيار الخطة لاحقاً.'); }} className="w-full bg-slate-800 hover:bg-slate-700 text-white py-3 rounded-xl font-semibold transition-colors">اشترك الآن</button>
           </div>
 
           <div className="bg-slate-900 border-2 border-indigo-600 p-8 rounded-2xl flex flex-col justify-between relative">
@@ -136,7 +251,7 @@ export default function App() {
                 <li className="flex items-center gap-3"><CheckCircle className="w-5 h-5 text-indigo-400" /> دعم فني أولوية 24/7</li>
               </ul>
             </div>
-            <button className="w-full bg-indigo-600 hover:bg-indigo-500 text-white py-3 rounded-xl font-semibold transition-colors shadow-lg shadow-indigo-600/30">اشترك الآن</button>
+            <button onClick={() => { setAuthMode('signup'); setView('signup'); setAuthMessage('أنشئ حسابك أولاً، ويمكنك اختيار الخطة لاحقاً.'); }} className="w-full bg-indigo-600 hover:bg-indigo-500 text-white py-3 rounded-xl font-semibold transition-colors shadow-lg shadow-indigo-600/30">اشترك الآن</button>
           </div>
         </div>
       </section>
