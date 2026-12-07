@@ -11,17 +11,106 @@ export default function App() {
   const [authMessage, setAuthMessage] = useState('');
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [products, setProducts] = useState([]);
+  const [productsLoading, setProductsLoading] = useState(false);
+  const [productSaving, setProductSaving] = useState(false);
+  const [productError, setProductError] = useState('');
+  const [productSuccess, setProductSuccess] = useState('');
+  const [productForm, setProductForm] = useState({
+    name: '',
+    description: '',
+    price: '',
+    currency: 'EGP',
+  });
+
+  const loadProducts = async (userId) => {
+    if (!supabase || !userId) return;
+    setProductsLoading(true);
+    setProductError('');
+    const { data, error } = await supabase
+      .from('products')
+      .select('id, name, description, price, currency, status, created_at')
+      .eq('owner_id', userId)
+      .order('created_at', { ascending: false });
+    if (error) {
+      setProductError('تعذر تحميل المنتجات. تأكد من إنشاء جدول products وتطبيق سياسات الأمان في Supabase.');
+    } else {
+      setProducts(data || []);
+    }
+    setProductsLoading(false);
+  };
+
+  const handleProductSubmit = async (event) => {
+    event.preventDefault();
+    setProductError('');
+    setProductSuccess('');
+    if (!supabase || !session?.user?.id) {
+      setProductError('انتهت جلسة الدخول. سجّل الدخول مرة أخرى.');
+      return;
+    }
+    const price = Number(productForm.price);
+    if (!productForm.name.trim() || !Number.isFinite(price) || price < 0) {
+      setProductError('أدخل اسم المنتج وسعرًا صحيحًا.');
+      return;
+    }
+    setProductSaving(true);
+    const { data, error } = await supabase
+      .from('products')
+      .insert({
+        owner_id: session.user.id,
+        name: productForm.name.trim(),
+        description: productForm.description.trim(),
+        price,
+        currency: productForm.currency,
+        status: 'draft',
+      })
+      .select('id, name, description, price, currency, status, created_at')
+      .single();
+    if (error) {
+      setProductError('لم يتم حفظ المنتج. تأكد من تنفيذ تعليمات قاعدة البيانات في Supabase ثم حاول مجددًا.');
+    } else {
+      setProducts((current) => [data, ...current]);
+      setProductForm({ name: '', description: '', price: '', currency: 'EGP' });
+      setProductSuccess('تم حفظ المنتج بنجاح.');
+    }
+    setProductSaving(false);
+  };
+
+  const handleDeleteProduct = async (productId) => {
+    if (!supabase || !session?.user?.id) return;
+    setProductError('');
+    setProductSuccess('');
+    const { error } = await supabase
+      .from('products')
+      .delete()
+      .eq('id', productId)
+      .eq('owner_id', session.user.id);
+    if (error) {
+      setProductError('تعذر حذف المنتج. حاول مرة أخرى.');
+    } else {
+      setProducts((current) => current.filter((product) => product.id !== productId));
+      setProductSuccess('تم حذف المنتج.');
+    }
+  };
 
   useEffect(() => {
     if (!supabase) return undefined;
     supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
       setSession(currentSession);
-      if (currentSession) setView('dashboard');
+      if (currentSession) {
+        setView('dashboard');
+        loadProducts(currentSession.user.id);
+      }
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
-      if (nextSession) setView('dashboard');
-      else setView((currentView) => currentView === 'dashboard' ? 'home' : currentView);
+      if (nextSession) {
+        setView('dashboard');
+        loadProducts(nextSession.user.id);
+      } else {
+        setProducts([]);
+        setView((currentView) => currentView === 'dashboard' ? 'home' : currentView);
+      }
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -81,19 +170,71 @@ export default function App() {
   if (view === 'dashboard' && session) {
     const displayName = session.user.user_metadata?.full_name || session.user.email;
     return (
-      <div className="min-h-screen bg-slate-950 text-white p-6" dir="rtl">
+      <div className="min-h-screen bg-slate-950 text-white p-5 md:p-6" dir="rtl">
         <div className="max-w-5xl mx-auto">
-          <header className="flex items-center justify-between border-b border-slate-800 pb-5 mb-10">
+          <header className="flex items-center justify-between border-b border-slate-800 pb-5 mb-8">
             <div className="flex items-center gap-3"><div className="bg-indigo-600 p-2 rounded-xl"><CreditCard className="w-6 h-6" /></div><span className="text-2xl font-bold">PinPay</span></div>
             <button onClick={handleSignOut} className="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-xl">تسجيل الخروج</button>
           </header>
-          <section className="bg-slate-900 border border-slate-800 rounded-2xl p-8">
+
+          <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 md:p-8 mb-7">
             <p className="text-indigo-400 mb-2">لوحة تحكم PinPay</p>
             <h1 className="text-3xl font-bold mb-3">مرحباً، {displayName}</h1>
-            <p className="text-slate-300">تم تسجيل دخولك بنجاح. سنضيف هنا إدارة المنتجات والطلبات والعملاء في الخطوات التالية.</p>
-            <div className="grid md:grid-cols-3 gap-4 mt-8">
-              {['المنتجات', 'الطلبات', 'العملاء'].map((item) => <div key={item} className="bg-slate-950 border border-slate-800 rounded-xl p-5"><p className="text-slate-400 text-sm">{item}</p><p className="text-xl font-bold mt-2">قريباً</p></div>)}
+            <p className="text-slate-300">أدر منتجاتك الرقمية من مكان واحد.</p>
+            <div className="grid md:grid-cols-3 gap-4 mt-7">
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-5"><p className="text-slate-400 text-sm">المنتجات</p><p className="text-2xl font-bold mt-2">{products.length}</p></div>
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-5"><p className="text-slate-400 text-sm">الطلبات</p><p className="text-xl font-bold mt-2">قريباً</p></div>
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-5"><p className="text-slate-400 text-sm">العملاء</p><p className="text-xl font-bold mt-2">قريباً</p></div>
             </div>
+          </section>
+
+          <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 md:p-8 mb-7">
+            <div className="flex items-center justify-between mb-6">
+              <div><h2 className="text-2xl font-bold">إضافة منتج جديد</h2><p className="text-slate-400 text-sm mt-1">احفظ اسم المنتج ووصفه وسعره في قاعدة البيانات.</p></div>
+              <div className="bg-indigo-600/15 text-indigo-300 p-3 rounded-xl"><CreditCard className="w-6 h-6" /></div>
+            </div>
+            <form onSubmit={handleProductSubmit} className="space-y-4">
+              <div>
+                <label className="block text-sm text-slate-300 mb-2">اسم المنتج</label>
+                <input required maxLength={120} value={productForm.name} onChange={(e) => setProductForm({ ...productForm, name: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 outline-none focus:border-indigo-500" placeholder="مثال: كتاب إلكتروني" />
+              </div>
+              <div>
+                <label className="block text-sm text-slate-300 mb-2">وصف المنتج</label>
+                <textarea rows="3" maxLength={2000} value={productForm.description} onChange={(e) => setProductForm({ ...productForm, description: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 outline-none focus:border-indigo-500" placeholder="اكتب وصفاً مختصراً للمنتج..." />
+              </div>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm text-slate-300 mb-2">السعر</label>
+                  <input required type="number" min="0" step="0.01" value={productForm.price} onChange={(e) => setProductForm({ ...productForm, price: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 outline-none focus:border-indigo-500" placeholder="0.00" />
+                </div>
+                <div>
+                  <label className="block text-sm text-slate-300 mb-2">العملة</label>
+                  <select value={productForm.currency} onChange={(e) => setProductForm({ ...productForm, currency: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 outline-none focus:border-indigo-500">
+                    <option value="EGP">جنيه مصري (EGP)</option>
+                    <option value="USD">دولار أمريكي (USD)</option>
+                    <option value="SAR">ريال سعودي (SAR)</option>
+                    <option value="KWD">دينار كويتي (KWD)</option>
+                  </select>
+                </div>
+              </div>
+              {productError && <div className="bg-red-500/10 border border-red-500/30 text-red-300 rounded-xl p-3 text-sm">{productError}</div>}
+              {productSuccess && <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 rounded-xl p-3 text-sm">{productSuccess}</div>}
+              <button type="submit" disabled={productSaving} className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-7 py-3 rounded-xl font-bold">{productSaving ? 'جارٍ حفظ المنتج...' : 'حفظ المنتج'}</button>
+            </form>
+          </section>
+
+          <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 md:p-8">
+            <div className="flex items-center justify-between mb-5"><h2 className="text-2xl font-bold">منتجاتي</h2><span className="text-sm text-slate-400">{products.length} منتج</span></div>
+            {productsLoading ? <p className="text-slate-400 py-6 text-center">جارٍ تحميل المنتجات...</p> : products.length === 0 ? <p className="text-slate-400 py-8 text-center">لا توجد منتجات بعد. أضف أول منتج من النموذج أعلاه.</p> : (
+              <div className="space-y-3">
+                {products.map((product) => (
+                  <div key={product.id} className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0"><h3 className="font-bold text-lg">{product.name}</h3><p className="text-slate-400 text-sm mt-1">{product.description || 'لا يوجد وصف'}</p><p className="text-indigo-300 font-semibold mt-2">{Number(product.price).toFixed(2)} {product.currency}</p></div>
+                    <button type="button" onClick={() => handleDeleteProduct(product.id)} className="text-red-300 border border-red-500/30 hover:bg-red-500/10 px-4 py-2 rounded-lg">حذف</button>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         </div>
       </div>
